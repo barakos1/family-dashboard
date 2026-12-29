@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { tasksFor, lessonsFor, lessonState, destination, toRides, upcoming } from './docs/logic.js'
+import { tasksFor, lessonsFor, lessonState, destination, toRides, upcoming, gematria, hebrewDate, hebrewNow, weekOf, schoolStatus, dayKey } from './docs/logic.js'
 const tue = new Date(2026, 11, 29, 8, 10), wed = new Date(2026, 11, 30, 8, 10)
 const t = (days, done) => [{ id: 'a', owner: 'x', text: '', days, done }]
 test('one-off task carries over until done, then disappears next day', () => {
@@ -31,4 +31,27 @@ test('rides: dedupe, line filter, walking time', () => {
   assert.deepEqual(rides.map(r => r.line), ['5', '561'])
   assert.deepEqual(upcoming(rides, { lines: '', walk: 5 }, +tue).map(r => r.line), ['561'])
   assert.deepEqual(upcoming(rides, { lines: '5, 62', walk: 0 }, +tue).map(r => r.line), ['5'])
+})
+test('gematria', () => {
+  assert.deepEqual([1, 10, 15, 16, 20, 29, 30, 787, 800].map(gematria), ['א׳', 'י׳', 'ט״ו', 'ט״ז', 'כ׳', 'כ״ט', 'ל׳', 'תשפ״ז', 'ת״ת'])
+})
+test('hebrew dates against known holidays', () => {
+  assert.equal(hebrewDate(new Date(2026, 8, 12, 12)).full, 'א׳ בתשרי תשפ״ז') // Rosh Hashana
+  assert.equal(hebrewDate(new Date(2027, 3, 22, 12)).full, 'ט״ו בניסן תשפ״ז') // Passover
+  assert.equal(hebrewDate(new Date(2027, 2, 23, 12)).short, 'י״ד אדר ב׳') // Purim, leap year
+})
+test('hebrew date moves on at sunset', () => {
+  const eve = new Date(2026, 8, 11, 18, 0)
+  assert.equal(hebrewNow(eve, '18:49'), 'כ״ט באלול תשפ״ו')
+  assert.equal(hebrewNow(eve, '17:59'), 'אור לא׳ בתשרי תשפ״ז')
+  assert.equal(hebrewNow(eve, undefined), 'כ״ט באלול תשפ״ו')
+})
+test('week runs Sunday to Saturday across a year end', () => {
+  assert.deepEqual([weekOf(tue)[0], weekOf(tue)[6], weekOf(tue, 1)[0]].map(dayKey), ['2026-12-27', '2027-01-02', '2027-01-03'])
+})
+test('school status', () => {
+  const at = (h, m) => schoolStatus(kid, new Date(2026, 11, 29, h, m))
+  assert.equal(at(7, 0).lesson.name, 'א'); assert.equal(at(8, 10).state, 'cur')
+  assert.equal(at(8, 47).lesson.name, 'ב'); assert.equal(at(9, 35).state, 'over')
+  assert.equal(schoolStatus(kid, wed).state, 'none')
 })

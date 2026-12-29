@@ -1,7 +1,8 @@
-import { dayKey, hm, tasksFor, lessonsFor, lessonState, toRides, upcoming } from './logic.js'
+import { dayKey, hm, tasksFor, lessonsFor, lessonState, toRides, upcoming, hebrewDate, hebrewNow, weekOf, schoolStatus } from './logic.js'
 import { initial } from './sample.js'
 
 const $ = s => document.querySelector(s)
+const dlg = $('#dlg')
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 const DAYS = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת']
 const FAMILY = { id: 'family', name: 'משימות משפחתיות', color: '#0b6e8a' }
@@ -10,6 +11,7 @@ const load = (k, fallback) => { try { return JSON.parse(localStorage.getItem(k))
 let state = load('dashboard', null) ?? initial(true)
 let busCache = load('buses', {})
 let wx = load('weather', null)
+let selected = null, weekOffset = 0, lastTouch = Date.now()   // overview display: whose week is open
 let busFailed = {}, wxFailed = false
 const store = (k, v) => localStorage.setItem(k, JSON.stringify(v))
 const save = () => { store('dashboard', state); render() }
@@ -22,7 +24,7 @@ async function getJSON(url) {
 }
 async function loadWeather() {
   try {
-    const j = await getJSON('https://api.open-meteo.com/v1/forecast?latitude=32.09&longitude=34.89&current=temperature_2m,weather_code&hourly=temperature_2m,weather_code,precipitation_probability&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FJerusalem&forecast_days=2')
+    const j = await getJSON('https://api.open-meteo.com/v1/forecast?latitude=32.09&longitude=34.89&current=temperature_2m,weather_code&hourly=temperature_2m,weather_code,precipitation_probability&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code,sunset&timezone=Asia%2FJerusalem&forecast_days=7')
     wx = { ...j, fetched: Date.now() }; wxFailed = false; store('weather', wx)
   } catch { wxFailed = true }
   render()
@@ -54,22 +56,24 @@ function wxLook(c) {
   if (c <= 86) return ['🌨️', 'שלג']
   return ['⛈️', 'סופת רעמים']
 }
-const nowView = now => `<div><div class="clock">${hm(now)}</div><div class="date">יום ${DAYS[now.getDay()]}, ${now.toLocaleDateString('he-IL', { day: 'numeric', month: 'long' })}</div></div>
-  <div class="bar"><button class="btn" data-act="settings">הגדרות</button>${state.sample ? '<button class="btn" data-act="clear">ניקוי נתוני הדוגמה</button>' : ''}</div>`
+const sunsetOn = now => wx?.daily.sunset?.[wx.daily.time.indexOf(dayKey(now))]?.slice(11)
+const nowView = now => `<div><div class="clock">${hm(now)}</div><div class="date">יום ${DAYS[now.getDay()]}, ${now.toLocaleDateString('he-IL', { day: 'numeric', month: 'long' })}</div><div class="hdate">${hebrewNow(now, sunsetOn(now))}</div></div>
+  <div class="bar"><button class="btn" data-act="view" aria-label="החלפת תצוגה">תצוגה</button><button class="btn" data-act="settings">הגדרות</button>${state.sample ? '<button class="btn" data-act="clear">ניקוי הדוגמה</button>' : ''}</div>`
 
-function weatherView(now) {
+function weatherView(now, big) {
   const day = wx?.daily.time.indexOf(dayKey(now)) ?? -1
   if (day < 0) return `<h2>מזג אוויר</h2><p class="muted">${wxFailed ? 'אין חיבור לתחזית. ננסה שוב בקרוב.' : 'טוען תחזית…'}</p>`
   const [icon, text] = wxLook(wx.current.weather_code), d = wx.daily
   const from = wx.hourly.time.findIndex(t => t > `${dayKey(now)}T${hm(now)}`)
-  const hours = [0, 2, 4, 6, 8].map(k => from + k).filter(i => from >= 0 && i < wx.hourly.time.length)
+  const hours = (big ? [0, 1, 2, 3, 5, 7, 9, 11] : [0, 2, 4, 6, 8]).map(k => from + k).filter(i => from >= 0 && i < wx.hourly.time.length)
   return `<div><div class="wx"><span class="i">${icon}</span><span class="t"><bdi dir="ltr">${Math.round(wx.current.temperature_2m)}°</bdi></span><div>${text}<div class="muted"><bdi dir="ltr">${Math.round(d.temperature_2m_min[day])}°–${Math.round(d.temperature_2m_max[day])}°</bdi>, סיכוי לגשם ${d.precipitation_probability_max[day]}%</div></div></div></div>
   <div class="hours">${hours.map(i => `<div><span>${wx.hourly.time[i].slice(11)}</span><b>${wxLook(wx.hourly.weather_code[i])[0]} <bdi dir="ltr">${Math.round(wx.hourly.temperature_2m[i])}°</bdi></b><span>${wx.hourly.precipitation_probability[i]}%</span></div>`).join('')}</div>
+  ${big && d.weather_code ? `<div class="forecast">${d.time.map((t, i) => i > day ? `<div><span>${DAYS[new Date(t + 'T12:00').getDay()]}</span><i>${wxLook(d.weather_code[i])[0]}</i><bdi dir="ltr">${Math.round(d.temperature_2m_min[i])}°–${Math.round(d.temperature_2m_max[i])}°</bdi><span>${d.precipitation_probability_max[i]}%</span></div>` : '').join('')}</div>` : ''}
   ${wxFailed ? `<div class="muted">אין חיבור, עודכן ב־${hm(new Date(wx.fetched))}</div>` : ''}`
 }
-function busView(stop, now) {
+function busView(stop, now, max) {
   const c = busCache[stop.code], failed = busFailed[stop.code]
-  const rides = c ? upcoming(c.rides, stop, now.getTime()) : []
+  const rides = c ? upcoming(c.rides, stop, now.getTime(), max) : []
   const empty = !stop.code ? 'יש להזין מספר תחנה בהגדרות' : failed ? 'אין חיבור ללוח הזמנים. ננסה שוב בקרוב.' : !c ? 'טוען…' : 'אין אוטובוסים בשעות הקרובות'
   return `<div class="stop"><h2>${esc(stop.label)}</h2><div class="muted">${stop.walk ? `דקות עד היציאה, ` : ''}לפי לוח זמנים${c && failed ? `, עודכן ב־${hm(new Date(c.fetched))}` : ''}</div>
   ${rides.map(r => {
@@ -84,29 +88,66 @@ function agendaView(kid, now) {
     ${lessons.map(l => `<span class="les ${lessonState(l, t)}"><time>${esc(l.start)}</time><span>${esc(l.name)}</span></span>`).join('') || '<span class="muted">אין לימודים היום</span>'}
     ${note ? `<span class="note">${esc(note)}</span>` : ''}</button>`
 }
+const taskItems = tasks => tasks.map(t => `<li class="${t.isDone ? 'done' : ''}"><input type="checkbox" data-act="tick" data-id="${esc(t.id)}" aria-label="${esc(t.text)}" ${t.isDone ? 'checked' : ''}><button data-act="edit" data-id="${esc(t.id)}">${esc(t.text)}</button></li>`).join('')
 function card(p, now) {
   const tasks = tasksFor(state.tasks, p.id, now)
   return `<section class="card" style="--c:${esc(p.color)}"><header><h2>${esc(p.name)}</h2><button data-act="add" data-id="${p.id}" aria-label="הוספת משימה, ${esc(p.name)}">+</button></header>
-  <div class="body">${p.kid ? agendaView(p, now) : ''}<ul class="tasks">${tasks.map(t => `<li class="${t.isDone ? 'done' : ''}"><input type="checkbox" data-act="tick" data-id="${esc(t.id)}" aria-label="${esc(t.text)}" ${t.isDone ? 'checked' : ''}><button data-act="edit" data-id="${esc(t.id)}">${esc(t.text)}</button></li>`).join('') || (p.kid ? '' : '<li class="muted">אין משימות להיום</li>')}</ul></div></section>`
+  <div class="body">${p.kid ? agendaView(p, now) : ''}<ul class="tasks">${taskItems(tasks) || (p.kid ? '' : '<li class="muted">אין משימות להיום</li>')}</ul></div></section>`
+}
+// ---------- overview display ----------
+const everyone = () => [...state.people, { ...FAMILY, name: 'משפחה' }]
+function tile(p, now) {
+  const open = tasksFor(state.tasks, p.id, now).filter(t => !t.isDone).length
+  let school = ''
+  if (p.kid) {
+    const s = schoolStatus(p, now), note = lessonsFor(p, now).note
+    const text = { cur: () => `עכשיו: ${s.lesson.name}`, next: () => `${s.lesson.start} ${s.lesson.name}`, over: () => 'סיום לימודים', none: () => 'אין לימודים היום' }[s.state]()
+    school = `<span>${esc(text)}</span>${note ? `<span class="note">${esc(note)}</span>` : ''}`
+  }
+  const count = open === 0 ? 'אין משימות פתוחות' : open === 1 ? 'משימה אחת' : `${open} משימות`
+  return `<button class="tile" style="--c:${esc(p.color)}" data-act="person" data-id="${p.id}" aria-expanded="${p.id === selected}"><b>${esc(p.name)}</b>${school}<span class="count">${count}</span></button>`
+}
+function weekView(p, now) {
+  const today = dayKey(now), t = hm(now)
+  const days = weekOf(now, weekOffset).map(date => {
+    const key = dayKey(date), isToday = key === today, i = date.getDay()
+    let school = ''
+    if (p.kid) {
+      const { lessons, note } = lessonsFor(p, date)
+      school = `<button class="agenda" data-act="day" data-id="${p.id}" data-key="${key}" aria-label="שינוי ליום ${DAYS[i]}">${note ? `<span class="note">${esc(note)}</span>` : ''}${lessons.map(l => `<span class="les ${isToday ? lessonState(l, t) : ''}"><time>${esc(l.start)}</time><span>${esc(l.name)}</span></span>`).join('') || '<span class="muted">אין לימודים</span>'}</button>`
+    }
+    // One-off tasks have no date, so they belong to today's column only.
+    const tasks = isToday ? taskItems(tasksFor(state.tasks, p.id, now))
+      : state.tasks.filter(x => x.owner === p.id && x.days.includes(i)).map(x => `<li><button data-act="edit" data-id="${esc(x.id)}">${esc(x.text)}</button></li>`).join('')
+    return `<div class="day ${isToday ? 'today' : ''}"><h3>${DAYS[i]} <bdi dir="ltr">${date.getDate()}.${date.getMonth() + 1}</bdi><small>${hebrewDate(date).short}</small></h3><div class="body">${school}<ul class="tasks">${tasks}</ul></div></div>`
+  }).join('')
+  return `<header><h2>${esc(p.name)}</h2><span class="tools"><button data-act="week" aria-pressed="${!weekOffset}" data-id="0">השבוע</button><button data-act="week" aria-pressed="${!!weekOffset}" data-id="1">השבוע הבא</button><button data-act="add" data-id="${p.id}">משימה חדשה</button><button data-act="person" data-id="${p.id}">סגירה</button></span></header><div class="grid body">${days}</div>`
 }
 const last = {}
 function put(sel, html) {            // touch the DOM only on change, so scroll and focus survive the clock tick
   if (last[sel] === html) return
-  const el = $(sel), tops = [...el.querySelectorAll('.body')].map(b => b.scrollTop)
+  const el = $(sel), tops = [...el.querySelectorAll('.body')].map(b => [b.scrollTop, b.scrollLeft])
   el.innerHTML = last[sel] = html
-  el.querySelectorAll('.body').forEach((b, i) => { b.scrollTop = tops[i] ?? 0 })
+  el.querySelectorAll('.body').forEach((b, i) => { [b.scrollTop, b.scrollLeft] = tops[i] ?? [0, 0] })
 }
 function render() {
   const now = new Date()
   put('#now', nowView(now))
-  put('#weather', weatherView(now))
-  put('#buses', state.stops.map(s => busView(s, now)).join(''))
-  put('#kids', state.people.filter(p => p.kid).map(p => card(p, now)).join(''))
-  put('#adults', [FAMILY, ...state.people.filter(p => !p.kid)].map(p => card(p, now)).join(''))
+  const overview = state.view === 'overview'
+  if (selected && !dlg.open && Date.now() - lastTouch > 3 * 60000) selected = null   // left open: go back to the overview
+  const person = overview && everyone().find(p => p.id === selected)
+  const big = overview && !person
+  $('#board').className = overview ? (person ? 'overview open' : 'overview') : ''
+  put('#weather', weatherView(now, big))
+  put('#buses', state.stops.map(s => busView(s, now, big ? 5 : 4)).join(''))
+  $('#week').style.setProperty('--c', person ? person.color : '')
+  put('#week', person ? weekView(person, now) : '')
+  put('#tiles', overview ? everyone().map(p => tile(p, now)).join('') : '')
+  put('#kids', overview ? '' : state.people.filter(p => p.kid).map(p => card(p, now)).join(''))
+  put('#adults', overview ? '' : [FAMILY, ...state.people.filter(p => !p.kid)].map(p => card(p, now)).join(''))
 }
 
 // ---------- dialogs ----------
-const dlg = $('#dlg')
 function open(html, wide = false) { dlg.className = wide ? 'wide' : ''; dlg.innerHTML = html; if (!dlg.open) dlg.showModal() }
 
 function taskDialog(task) {
@@ -147,7 +188,7 @@ function dayDialog(kid, key = dayKey(new Date())) {
     const regular = kid.week[date.getDay()] ?? []
     const same = lessons.every((l, i) => l === (regular[i] ?? ''))
     kid.special[key] = { note: f.get('note').trim(), ...(!same && { lessons }) }
-    for (const k of Object.keys(kid.special)) if (k < dayKey(new Date())) delete kid.special[k]
+    for (const k of Object.keys(kid.special)) if (k < dayKey(weekOf(new Date())[0])) delete kid.special[k]
     dlg.close(); save()
   }
   const reset = dlg.querySelector('[data-act=reset]')
@@ -201,12 +242,13 @@ function importFile() {
     try {
       const s = JSON.parse(await i.files[0].text())
       if (!validBackup(s)) throw 0
-      state = s; save(); loadBuses(); settingsDialog(); $('#msg').textContent = 'הגיבוי נטען.'
+      state = { ...s, view: s.view ?? state.view }; save(); loadBuses(); settingsDialog(); $('#msg').textContent = 'הגיבוי נטען.'
     } catch { $('#msg').textContent = 'הקובץ אינו גיבוי של הלוח. הנתונים הקיימים לא השתנו.' }
   }
   i.click()
 }
 
+document.addEventListener('pointerdown', () => { lastTouch = Date.now() }, true)
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]')
   if (!el) return
@@ -217,7 +259,10 @@ document.addEventListener('click', e => {
     case 'close': return dlg.close()
     case 'add': return taskDialog({ owner: id, text: '', days: [], done: '' })
     case 'edit': return taskDialog(state.tasks.find(t => t.id === id))
-    case 'day': return dayDialog(state.people.find(p => p.id === id))
+    case 'day': return dayDialog(state.people.find(p => p.id === id), el.dataset.key)
+    case 'view': state.view = state.view === 'overview' ? 'columns' : 'overview'; selected = null; return save()
+    case 'person': selected = selected === id ? null : id; weekOffset = 0; return render()
+    case 'week': weekOffset = +id; return render()
     case 'tick': { const t = state.tasks.find(t => t.id === id), k = dayKey(new Date()); t.done = t.done === k ? '' : k; return save() }
     case 'export': return exportFile()
     case 'import': return importFile()
@@ -226,7 +271,7 @@ document.addEventListener('click', e => {
       return
     case 'clear-yes': {
       const blank = initial(false)
-      state = { ...blank, stops: state.stops, people: blank.people.map(p => { const o = state.people.find(x => x.id === p.id); return { ...p, name: o.name, color: o.color, ...(p.kid && { bells: o.bells }) } }) }
+      state = { ...blank, view: state.view, stops: state.stops, people: blank.people.map(p => { const o = state.people.find(x => x.id === p.id); return { ...p, name: o.name, color: o.color, ...(p.kid && { bells: o.bells }) } }) }
       dlg.close(); return save()
     }
   }

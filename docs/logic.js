@@ -27,6 +27,40 @@ export function lessonState(l, time) {
   return l.start && l.end && time >= l.start ? 'cur' : ''
 }
 
+// ---------- Hebrew calendar ----------
+export function gematria(n) {
+  let s = ''
+  for (const [v, c] of [[400, 'ת'], [300, 'ש'], [200, 'ר'], [100, 'ק']]) while (n >= v) { s += c; n -= v }
+  if (n === 15 || n === 16) { s += n === 15 ? 'טו' : 'טז'; n = 0 }
+  if (n >= 10) { s += 'יכלמנסעפצ'[Math.floor(n / 10) - 1]; n %= 10 }
+  if (n) s += 'אבגדהוזחט'[n - 1]
+  return s.length > 1 ? `${s.slice(0, -1)}״${s.at(-1)}` : s + '׳'
+}
+const hebrewFormat = new Intl.DateTimeFormat('he-u-ca-hebrew-nu-latn', { day: 'numeric', month: 'long', year: 'numeric' })
+export function hebrewDate(date) {
+  const part = Object.fromEntries(hebrewFormat.formatToParts(date).map(p => [p.type, p.value]))
+  const day = gematria(parseInt(part.day)), month = part.month.trim()
+  return { short: `${day} ${month}`, full: `${day} ב${month} ${gematria(parseInt(part.year) % 1000)}` }
+}
+// The Hebrew day starts at sunset, so in the evening we show the coming date as "אור ל…".
+export function hebrewNow(now, sunset) {
+  if (!sunset || hm(now) < sunset) return hebrewDate(now).full
+  return 'אור ל' + hebrewDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 12)).full
+}
+
+// ---------- week ----------
+export function weekOf(now, offset = 0) {
+  return Array.from({ length: 7 }, (_, i) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay() + i + offset * 7, 12))
+}
+export function schoolStatus(kid, now) {
+  const { lessons } = lessonsFor(kid, now), t = hm(now)
+  if (!lessons.length) return { state: 'none' }
+  const cur = lessons.find(l => lessonState(l, t) === 'cur')
+  if (cur) return { state: 'cur', lesson: cur }
+  const next = lessons.find(l => l.start > t)
+  return next ? { state: 'next', lesson: next } : { state: 'over' }
+}
+
 // "origin-city<->stop-city-2#" → stop name inside Petah Tikva, otherwise the city.
 export function destination(longName) {
   const end = (longName.split('<->')[1] ?? longName).replace(/-[^-]*$/, '')
