@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>לוח משפחתי</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="לוח משפחתי">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#e9eef2">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="board">
+  <section id="now" aria-label="שעה ותאריך"></section>
+  <section id="weather" aria-label="מזג אוויר"></section>
+  <section id="buses" aria-label="אוטובוסים קרובים"></section>
+  <div id="kids"></div>
+  <div id="adults"></div>
+</main>
+<dialog id="dlg"></dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>
