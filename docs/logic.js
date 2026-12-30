@@ -54,13 +54,65 @@ export function hebrewNow(now, sunset) {
 export function weekOf(now, offset = 0) {
   return Array.from({ length: 7 }, (_, i) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay() + i + offset * 7, 12))
 }
-export function schoolStatus(kid, now) {
-  const { lessons } = lessonsFor(kid, now), t = hm(now)
+// events: the person's timed calendar events of the same day. An event wins over a lesson at the same time.
+export function schoolStatus(person, now, events = []) {
+  const lessons = mergeDay(person.week && person.kid !== false ? lessonsFor(person, now).lessons : [], events), t = hm(now)
   if (!lessons.length) return { state: 'none' }
-  const cur = lessons.find(l => lessonState(l, t) === 'cur')
+  const running = lessons.filter(l => lessonState(l, t) === 'cur'), cur = running.find(l => l.event) || running[0]
   if (cur) return { state: 'cur', lesson: cur }
   const next = lessons.find(l => l.start > t)
   return next ? { state: 'next', lesson: next } : { state: 'over' }
+}
+
+// ---------- calendar events ----------
+export const calendarUrl = s => /^https:\/\/script\.google\.com\/(a\/)?macros\/([\w.-]+\/)?s\/[\w-]+\/exec$/.test(s)
+export function toEvents(json) {
+  if (!json || !Array.isArray(json.events)) throw new Error('not a calendar answer')
+  return json.events.filter(e => e && typeof e.title === 'string' && typeof e.calendar === 'string'
+    && (e.allDay ? typeof e.start === 'string' && typeof e.end === 'string' : Number.isFinite(e.start) && Number.isFinite(e.end)))
+}
+// Whose calendar it is: as chosen in settings, or the person with the same name, or the whole family.
+export function calendarOwner(calendar, people, owners) {
+  const chosen = owners[calendar]
+  if (chosen === 'family' || people.some(p => p.id === chosen)) return chosen
+  const same = people.find(p => p.name.trim() === calendar.trim())
+  return same ? same.id : 'family'
+}
+// In a family calendar "נועה: רופא", "נועה ודני - חוג" and "נועה רופא" belong to the people named.
+export function namedIn(title, people) {
+  const id = name => { const p = people.find(p => p.name.trim() === name.trim()); return p && p.id }
+  const parts = title.match(/^([^:]+?)\s*(?::|\s[-–]\s)\s*(\S.*)$/)
+  if (parts) {
+    const ids = (id(parts[1]) ? [parts[1]] : parts[1].split(/\s*[,+&]\s*|\s+ו(?=\S)/)).map(id)
+    if (ids.every(Boolean)) return { ids, title: parts[2] }
+    if (ids.some(Boolean)) return { ids: ids.filter(Boolean), title }
+  }
+  const first = people.filter(p => p.name.trim() && title.startsWith(p.name.trim() + ' ')).sort((a, b) => b.name.length - a.name.length)[0]
+  return first ? { ids: [first.id], title: title.slice(first.name.trim().length).trim() } : { ids: ['family'], title }
+}
+export function assignEvents(events, people, owners) {
+  return events.map(e => {
+    const owner = calendarOwner(e.calendar, people, owners)
+    return { ...e, ...(owner === 'family' ? namedIn(e.title.trim(), people) : { ids: [owner] }) }
+  })
+}
+export function eventsFor(assigned, id, date) {
+  const key = dayKey(date), from = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime(), to = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime()
+  const mine = assigned.filter(e => e.ids.includes(id))
+  return {
+    allDay: mine.filter(e => e.allDay && e.start <= key && key < e.end).map(e => e.title || 'אירוע'),
+    timed: mine.filter(e => !e.allDay && e.start < to && (e.end > from || e.start >= from)).sort((a, b) => a.start - b.start)
+      .map(e => ({ event: true, name: e.title || 'אירוע', start: e.start < from ? '00:00' : hm(new Date(e.start)), end: e.end >= to ? '24:00' : hm(new Date(e.end)) })),
+  }
+}
+// Lessons keep their order, also those without hours; each event goes before the first later lesson.
+export function mergeDay(lessons, events) {
+  const list = lessons.slice()
+  for (const e of events) {
+    const at = list.findIndex(l => l.start > e.start)
+    list.splice(at < 0 ? list.length : at, 0, e)
+  }
+  return list
 }
 
 // "origin-city<->stop-city-2#" → the stop's name when the ride ends in the town it is boarded in, otherwise the town.
@@ -126,8 +178,9 @@ export const migrate = s => (s.city === undefined ? { ...s, city: { ...OLD_CITY 
 export const placeKey = city => `${city.lat},${city.lon}`
 export const forecastIsFor = (wx, city) => !!wx && !!city && (wx.place || placeKey(OLD_CITY)) === placeKey(city)
 const validCity = c => c === undefined || c === null || (typeof c.name === 'string' && Number.isFinite(c.lat) && Number.isFinite(c.lon) && typeof c.tz === 'string')
+const validCalendar = c => c === undefined || (!!c && (c.url === '' || calendarUrl(c.url)) && !!c.owners && typeof c.owners === 'object')
 export function validBackup(s) {
-  return !!s && s.version === 1 && Array.isArray(s.tasks) && Array.isArray(s.stops) && Array.isArray(s.people) && validCity(s.city)
+  return !!s && s.version === 1 && Array.isArray(s.tasks) && Array.isArray(s.stops) && Array.isArray(s.people) && validCity(s.city) && validCalendar(s.calendar)
     && s.people.every(p => /^\w+$/.test(p.id) && (!p.kid || (Array.isArray(p.bells) && Array.isArray(p.week) && p.week.length === 7 && !!p.special)))
     && s.tasks.every(t => Array.isArray(t.days)) && s.stops.every(x => typeof x.lines === 'string' && Number.isFinite(x.walk))
 }

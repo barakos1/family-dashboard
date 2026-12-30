@@ -1,5 +1,6 @@
 import { dayKey, hm, tasksFor, lessonsFor, lessonState, toRides, upcoming, hebrewDate, hebrewNow, weekOf, schoolStatus,
-  setKid, newPerson, withoutLessons, movePerson, removePerson, migrate, placeKey, forecastIsFor, validBackup, spellings, toCities, cityFromStops, boardLayout } from './logic.js'
+  setKid, newPerson, withoutLessons, movePerson, removePerson, migrate, placeKey, forecastIsFor, validBackup, spellings, toCities, cityFromStops, boardLayout,
+  calendarUrl, toEvents, calendarOwner, assignEvents, eventsFor, mergeDay } from './logic.js'
 import { initial } from './sample.js'
 
 // Must run on iOS 12 Safari: see the note in logic.js. <dialog> is filled in below when missing.
@@ -18,6 +19,7 @@ const saved = load('dashboard', null)
 let state = saved ? migrate(saved) : initial(true)   // nothing saved: the sample stays behind the welcome screen
 let busCache = load('buses', {})
 let wx = load('weather', null)
+let cal = load('calendar', null), calFailed = false
 let selected = null, weekOffset = 0, lastTouch = Date.now()   // overview display: whose week is open
 let busFailed = {}, wxFailed = false
 if (!forecastIsFor(wx, state.city)) wx = null
@@ -74,6 +76,21 @@ async function loadBuses() {
   store('buses', busCache); render()
 }
 
+// The address of the family's own Google script, see calendar.html. Events are read only.
+const calendar = () => state.calendar || { url: '', owners: {} }
+const calData = () => (cal && cal.url && cal.url === calendar().url ? cal : null)
+async function loadCalendar() {
+  const { url } = calendar()
+  if (!url) return
+  try {
+    const j = await getJSON(url), events = toEvents(j)
+    if (url !== calendar().url) return
+    cal = { url, events, calendars: (j.calendars || []).map(String), missing: (j.missing || []).map(String), fetched: Date.now() }
+    calFailed = false; store('calendar', cal)
+  } catch { if (url !== calendar().url) return; calFailed = true }
+  render(); showCalendarBox()
+}
+
 // ---------- widgets ----------
 function wxLook(c) {
   if (c === 0) return ['☀️', 'בהיר']
@@ -89,7 +106,9 @@ function wxLook(c) {
 }
 const sunsetOn = now => ((wx && wx.daily.sunset && wx.daily.sunset[wx.daily.time.indexOf(dayKey(now))]) || '').slice(11)
 const ownCity = () => (state.city && !state.city.sample ? state.city : null)
-const nowView = now => `<div><div class="clock">${hm(now)}</div><div class="date">יום ${DAYS[now.getDay()]}, ${now.toLocaleDateString('he-IL', { day: 'numeric', month: 'long' })}</div><div class="hdate">${hebrewNow(now, sunsetOn(now))}</div></div>
+// Old events may be wrong by now, so say so once an hour has passed without an update.
+const calendarWarning = now => !calendar().url || !calFailed || (calData() && now - calData().fetched < 36e5) ? '' : `<div class="muted">${calData() ? `יומן: עודכן ב־${new Date(calData().fetched).toLocaleDateString('he-IL', { day: 'numeric', month: 'numeric' })}, ${hm(new Date(calData().fetched))}` : 'אין חיבור ליומן'}</div>`
+const nowView = now => `<div><div class="clock">${hm(now)}</div><div class="date">יום ${DAYS[now.getDay()]}, ${now.toLocaleDateString('he-IL', { day: 'numeric', month: 'long' })}</div><div class="hdate">${hebrewNow(now, sunsetOn(now))}</div>${calendarWarning(now)}</div>
   <div class="bar"><button class="btn" data-act="view" aria-label="החלפת תצוגה">תצוגה</button><button class="btn" data-act="settings">הגדרות</button>${state.sample ? `<button class="btn" data-act="clear">${ownCity() ? 'ניקוי הדוגמה' : 'הגדרת הלוח שלי'}</button>` : ''}</div>`
 
 function weatherView(now, big) {
@@ -115,26 +134,35 @@ function busView(stop, now, max) {
     return `<div class="ride"><span class="ln">${esc(r.line)}</span><span class="to">${esc(r.to)}</span><span class="in">${txt}<small>${hm(new Date(r.at))}</small></span></div>`
   }).join('') || `<p class="muted">${empty}</p>`}</div>`
 }
+let assigned = []   // calendar events with their owners, refreshed on every render
+const rows = (items, t) => items.map(l => `<span class="les ${l.event ? 'ev' : ''} ${t ? lessonState(l, t) : ''}"><time>${esc(l.start)}</time><span>${esc(l.name)}${l.event && l.end > l.start && l.end !== '24:00' ? ` <small>עד ${l.end}</small>` : ''}</span></span>`).join('')
+const allDayRows = names => names.map(n => `<span class="allday">${esc(n)}</span>`).join('')
+// Adults and the family have no timetable, so their events are not a button.
+function eventsView(id, date, t) {
+  const { allDay, timed } = eventsFor(assigned, id, date)
+  return allDay.length || timed.length ? `<div class="agenda">${allDayRows(allDay)}${rows(timed, t)}</div>` : ''
+}
 function agendaView(kid, now) {
-  const { lessons, note } = lessonsFor(kid, now), t = hm(now)
+  const { lessons, note } = lessonsFor(kid, now), t = hm(now), { allDay, timed } = eventsFor(assigned, kid.id, now)
   return `<button class="agenda" data-act="day" data-id="${kid.id}" aria-label="שינוי מערכת ליום מסוים, ${esc(kid.name)}">
-    ${lessons.map(l => `<span class="les ${lessonState(l, t)}"><time>${esc(l.start)}</time><span>${esc(l.name)}</span></span>`).join('') || '<span class="muted">אין לימודים היום</span>'}
+    ${allDayRows(allDay)}${lessons.length ? '' : '<span class="muted">אין לימודים היום</span>'}${rows(mergeDay(lessons, timed), t)}
     ${note ? `<span class="note">${esc(note)}</span>` : ''}</button>`
 }
 const taskItems = tasks => tasks.map(t => `<li class="${t.isDone ? 'done' : ''}"><input type="checkbox" data-act="tick" data-id="${esc(t.id)}" aria-label="${esc(t.text)}" ${t.isDone ? 'checked' : ''}><button data-act="edit" data-id="${esc(t.id)}">${esc(t.text)}</button></li>`).join('')
 function card(p, now) {
-  const tasks = tasksFor(state.tasks, p.id, now)
+  const tasks = tasksFor(state.tasks, p.id, now), agenda = p.kid ? agendaView(p, now) : eventsView(p.id, now, hm(now))
   return `<section class="card" style="--c:${esc(p.color)}"><header><h2>${esc(p.name)}</h2><button data-act="add" data-id="${p.id}" aria-label="הוספת משימה, ${esc(p.name)}">+</button></header>
-  <div class="body">${p.kid ? agendaView(p, now) : ''}<ul class="tasks">${taskItems(tasks) || (p.kid ? '' : '<li class="muted">אין משימות להיום</li>')}</ul></div></section>`
+  <div class="body">${agenda}<ul class="tasks">${taskItems(tasks) || (agenda ? '' : '<li class="muted">אין משימות להיום</li>')}</ul></div></section>`
 }
 // ---------- overview display ----------
 const everyone = () => [...state.people, { ...FAMILY, name: 'משפחה' }]
 function tile(p, now) {
   const open = tasksFor(state.tasks, p.id, now).filter(t => !t.isDone).length
   let school = ''
-  if (p.kid) {
-    const s = schoolStatus(p, now), note = lessonsFor(p, now).note
-    const text = { cur: () => `עכשיו: ${s.lesson.name}`, next: () => `${s.lesson.start} ${s.lesson.name}`, over: () => 'סיום לימודים', none: () => 'אין לימודים היום' }[s.state]()
+  const s = schoolStatus(p, now, eventsFor(assigned, p.id, now).timed)
+  if (p.kid || s.lesson) {
+    const note = p.kid ? lessonsFor(p, now).note : ''
+    const text = { cur: () => `עכשיו: ${s.lesson.name}`, next: () => `${s.lesson.start} ${s.lesson.name}`, over: () => (lessonsFor(p, now).lessons.length ? 'סיום לימודים' : 'אין לימודים היום'), none: () => 'אין לימודים היום' }[s.state]()
     school = `<span>${esc(text)}</span>${note ? `<span class="note">${esc(note)}</span>` : ''}`
   }
   const count = open === 0 ? 'אין משימות פתוחות' : open === 1 ? 'משימה אחת' : `${open} משימות`
@@ -146,9 +174,9 @@ function weekView(p, now) {
     const key = dayKey(date), isToday = key === today, i = date.getDay()
     let school = ''
     if (p.kid) {
-      const { lessons, note } = lessonsFor(p, date)
-      school = `<button class="agenda" data-act="day" data-id="${p.id}" data-key="${key}" aria-label="שינוי ליום ${DAYS[i]}">${note ? `<span class="note">${esc(note)}</span>` : ''}${lessons.map(l => `<span class="les ${isToday ? lessonState(l, t) : ''}"><time>${esc(l.start)}</time><span>${esc(l.name)}</span></span>`).join('') || '<span class="muted">אין לימודים</span>'}</button>`
-    }
+      const { lessons, note } = lessonsFor(p, date), { allDay, timed } = eventsFor(assigned, p.id, date)
+      school = `<button class="agenda" data-act="day" data-id="${p.id}" data-key="${key}" aria-label="שינוי ליום ${DAYS[i]}">${note ? `<span class="note">${esc(note)}</span>` : ''}${allDayRows(allDay)}${lessons.length ? '' : '<span class="muted">אין לימודים</span>'}${rows(mergeDay(lessons, timed), isToday && t)}</button>`
+    } else school = eventsView(p.id, date, isToday && t)
     // One-off tasks have no date, so they belong to today's column only.
     const tasks = isToday ? taskItems(tasksFor(state.tasks, p.id, now))
       : state.tasks.filter(x => x.owner === p.id && x.days.includes(i)).map(x => `<li><button data-act="edit" data-id="${esc(x.id)}">${esc(x.text)}</button></li>`).join('')
@@ -165,6 +193,7 @@ function put(sel, html) {            // touch the DOM only on change, so scroll 
 }
 function render() {
   const now = new Date()
+  assigned = calData() ? assignEvents(cal.events, state.people, calendar().owners) : []
   put('#now', nowView(now))
   const overview = state.view === 'overview'
   if (selected && !dlg.open && Date.now() - lastTouch > 3 * 60000) selected = null   // left open: go back to the overview
@@ -217,7 +246,7 @@ function dayDialog(kid, key = dayKey(new Date())) {
   open(`<form><h2>${esc(kid.name)}: שינוי ליום אחד</h2>
   <label>תאריך<input type="date" name="date" required value="${key}"></label>
   <label>הערה (מבחן, טיול, מה להביא)<input name="note" maxlength="160" value="${esc(sp && sp.note)}"></label>
-  <p>שיעורים ביום ${DAYS[date.getDay()]}</p>
+  ${eventsFor(assigned, kid.id, date).timed.length ? '<p class="muted">כאן משנים שיעורים. אירועים מיומן Google משנים ביומן עצמו.</p>' : ''}<p>שיעורים ביום ${DAYS[date.getDay()]}</p>
   ${kid.bells.map((b, i) => `<div class="lrow"><span>${esc(b[0]) || i + 1}</span><input name="l" aria-label="שיעור ${i + 1}" value="${esc(list[i])}"></div>`).join('')}
   <div class="bar"><button class="btn main">שמירה</button><button type="button" class="btn" data-act="close">ביטול</button>${sp ? '<button type="button" class="btn warn" data-act="reset">חזרה למערכת הרגילה</button>' : ''}</div></form>`)
   const form = dlg.querySelector('form')
@@ -269,6 +298,28 @@ function pickCity(i) {
 }
 dlg.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'cityq') { e.preventDefault(); searchCity() } })
 
+// ---------- calendar in settings ----------
+function calendarBox() {
+  const d = calData()
+  if (!calendar().url) return ''
+  if (!d) return `<p class="muted">${calFailed ? 'אין תשובה מהיומן. כדאי לבדוק שהכתובת מלאה, ושב־Who has access נבחר Anyone.' : 'טוען את היומן…'}</p>`
+  return `<p class="muted">${calFailed ? 'אין חיבור ליומן כרגע. ' : ''}עודכן ב־${hm(new Date(d.fetched))}, ${d.events.length} אירועים בשבועות הקרובים.</p>
+  ${d.missing.length ? `<p>לא נמצאו ב־Google יומנים בשם: ${d.missing.map(esc).join(', ')}</p>` : ''}
+  ${d.calendars.map((name, i) => { const owner = calendarOwner(name, state.people, calendar().owners); return `<div class="row cal"><label>של מי היומן ״${esc(name)}״<select data-cal="${i}">${[{ ...FAMILY, name: 'כל המשפחה' }, ...state.people].map(p => `<option value="${p.id}" ${p.id === owner ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label></div>` }).join('')}`
+}
+function showCalendarBox() {
+  const box = $('#calbox')
+  if (box && !box.contains(document.activeElement)) box.innerHTML = calendarBox()
+}
+function setCalendarUrl(url) {
+  const ok = !url || calendarUrl(url)
+  $('#calmsg').textContent = ok ? '' : 'זו לא כתובת של הסקריפט. היא מתחילה ב־https://script.google.com ומסתיימת ב־/exec.'
+  if (!ok) return
+  state.calendar = { ...calendar(), url }; calFailed = false
+  if (!url) { cal = null; localStorage.removeItem('calendar') }
+  save(); showCalendarBox(); loadCalendar()
+}
+
 // ---------- first run ----------
 function welcomeDialog() {
   let city = ownCity()
@@ -301,7 +352,7 @@ function welcomeDialog() {
     if (!people.length) { $('#msg').textContent = 'צריך להזין לפחות שם אחד.'; return }
     const f = new FormData(e.target), codes = f.getAll('code'), labels = f.getAll('label')
     const stops = state.stops.map((s, i) => ({ ...s, code: codes[i].trim(), label: labels[i].trim() || `תחנה ${i + 1}` }))
-    state = { ...initial(false), view: state.view, people, stops }
+    state = { ...initial(false), view: state.view, people, stops, calendar: state.calendar }
     dlg.close(); setCity(city); loadBuses()
   }
 }
@@ -318,6 +369,9 @@ function settingsDialog(kidId) {
     <label>מספר תחנה<input inputmode="numeric" data-stop="${i}" data-k="code" value="${esc(s.code)}"></label>
     <label>רק הקווים (ריק: כולם)<input data-stop="${i}" data-k="lines" placeholder="1, 25" value="${esc(s.lines)}"></label>
     <label>דקות הליכה<input type="number" min="0" max="60" data-stop="${i}" data-k="walk" value="${s.walk}"></label></div>`).join('')}
+  <h3>יומן Google</h3><p class="muted">חוגים, תורים ואירועים מהיומן יופיעו ליד השיעורים. <a href="calendar.html" target="_blank" rel="noopener">איך מחברים (כדאי במחשב)</a></p>
+  <label>כתובת הסקריפט<input id="calurl" type="url" dir="ltr" autocomplete="off" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(calendar().url)}"></label>
+  <p id="calmsg" role="alert"></p><div id="calbox">${calendarBox()}</div>
   <h3>מערכת שעות שבועית</h3>${kid ? `<div class="days">${kids.map(k => `<button class="btn ${k === kid ? 'main' : ''}" data-act="kid" data-id="${k.id}">${esc(k.name)}</button>`).join('')}</div>
   <div class="scroll"><table><thead><tr><th>התחלה</th><th>סיום</th>${DAYS.slice(0, 6).map(d => `<th>${d}</th>`).join('')}</tr></thead><tbody>
   ${kid.bells.map((b, r) => `<tr>${[0, 1].map(e => `<td><input type="time" aria-label="${e ? 'סיום' : 'התחלה'} שיעור ${r + 1}" data-bell="${r}" data-e="${e}" value="${esc(b[e])}"></td>`).join('')}${DAYS.slice(0, 6).map((d, i) => `<td><input aria-label="יום ${d} שיעור ${r + 1}" data-day="${i}" data-r="${r}" value="${esc(kid.week[i][r])}"></td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<p class="muted">מערכת השעות תופיע כאן אחרי שיסומנו ילדים ברשימת בני המשפחה.</p>'}
@@ -342,7 +396,9 @@ function removeDialog(p) {
 }
 dlg.addEventListener('change', e => {
   const el = e.target, d = el.dataset, v = el.value.trim()
-  if (d.set) { const p = state.people.find(p => p.id === d.id); p[d.set] = v || p[d.set]; const tab = dlg.querySelector(`[data-act=kid][data-id=${p.id}]`); if (tab) tab.textContent = p.name }
+  if (el.id === 'calurl') return setCalendarUrl(v)
+  if (d.cal) state.calendar = { ...calendar(), owners: { ...calendar().owners, [cal.calendars[d.cal]]: v } }
+  else if (d.set) { const p = state.people.find(p => p.id === d.id); p[d.set] = v || p[d.set]; const tab = dlg.querySelector(`[data-act=kid][data-id=${p.id}]`); if (tab) tab.textContent = p.name }
   else if (d.stop) { state.stops[d.stop][d.k] = d.k === 'walk' ? Math.min(60, Math.max(0, Math.round(+v) || 0)) : v; if (d.k === 'code') loadBuses() }
   else if (d.bell || d.day) {
     const kid = state.people.find(p => p.id === dlg.dataset.kid)
@@ -427,7 +483,7 @@ document.addEventListener('click', e => {
 // ---------- keep running all day ----------
 let lock
 async function stayAwake() { try { if (navigator.wakeLock && (!lock || lock.released)) lock = await navigator.wakeLock.request('screen') } catch { /* unsupported, or battery saver */ } }
-function refresh() { loadWeather(); loadBuses() }
+function refresh() { loadWeather(); loadBuses(); loadCalendar() }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { stayAwake(); refresh() } })
 window.addEventListener('online', refresh)
 render(); refresh(); stayAwake()

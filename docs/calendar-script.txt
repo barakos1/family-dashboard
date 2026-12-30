@@ -1,0 +1,29 @@
+// Family dashboard: gives the board a read-only list of events from the calendars named here.
+// It only reads. Anyone who has the web app address can see these events, so keep the address private.
+const CALENDARS = [];
+
+function doGet() {
+  const day = 24 * 60 * 60 * 1000, now = Date.now();
+  const from = new Date(now - 8 * day), to = new Date(now + 16 * day);
+  const zone = Session.getScriptTimeZone();
+  const date = d => Utilities.formatDate(d, zone, 'yyyy-MM-dd');
+  const events = [], missing = [];
+  CALENDARS.forEach(name => {
+    const found = CalendarApp.getCalendarsByName(name);
+    if (!found.length) missing.push(name);
+    found.forEach(calendar => calendar.getEvents(from, to).forEach(e => {
+      if (e.getMyStatus() === CalendarApp.GuestStatus.NO) return;
+      const allDay = e.isAllDayEvent();
+      events.push({
+        calendar: name,
+        title: e.getTitle(),
+        allDay: allDay,
+        start: allDay ? date(e.getAllDayStartDate()) : e.getStartTime().getTime(),
+        end: allDay ? date(e.getAllDayEndDate()) : e.getEndTime().getTime(),
+      });
+    }));
+  });
+  return ContentService
+    .createTextOutput(JSON.stringify({ calendars: CALENDARS, missing: missing, events: events }))
+    .setMimeType(ContentService.MimeType.JSON);
+}

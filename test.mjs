@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { tasksFor, lessonsFor, lessonState, destination, toRides, upcoming, gematria, hebrewDate, hebrewNow, weekOf, schoolStatus, dayKey,
-  setKid, newPerson, withoutLessons, movePerson, removePerson, migrate, forecastIsFor, validBackup, spellings, toCities, cityFromStops, boardLayout } from './docs/logic.js'
+  setKid, newPerson, withoutLessons, movePerson, removePerson, migrate, forecastIsFor, validBackup, spellings, toCities, cityFromStops, boardLayout,
+  calendarUrl, toEvents, calendarOwner, namedIn, assignEvents, eventsFor, mergeDay } from './docs/logic.js'
+import { readFileSync } from 'node:fs'
 import { initial } from './docs/sample.js'
 const tue = new Date(2026, 11, 29, 8, 10), wed = new Date(2026, 11, 30, 8, 10)
 const t = (days, done) => [{ id: 'a', owner: 'x', text: '', days, done }]
@@ -131,4 +133,56 @@ test('layout: the original family is unchanged and every size fills the board', 
   assert.deepEqual([l.kidSpan, l.kidCols, l.adultSpan, l.adultCols, l.adultColsTall, l.tileCols, l.tileColsTall], [3, 3, 1, 1, 3, 6, 3])
   assert.deepEqual([boardLayout(0, 2).adultSpan, boardLayout(0, 2).adultCols], [4, 2])
   for (let k = 1; k < 10; k++) for (let a = 1; a < 8; a++) { const x = boardLayout(k, a); assert.equal(x.kidSpan + x.adultSpan, 4); assert.ok(x.adultCols <= x.adultSpan) }
+})
+
+const family = [{ id: 'k1', name: 'נועה', kid: true, ...kid }, { id: 'k2', name: 'דני' }, { id: 'p1', name: 'אבא' }]
+const at = (d, h, m = 0) => new Date(2026, 11, d, h, m).getTime()
+test('calendar address: only a deployed Google script', () => {
+  assert.ok(calendarUrl('https://script.google.com/macros/s/AKfy_c-1/exec')); assert.ok(calendarUrl('https://script.google.com/a/macros/example.com/s/AKfy/exec'))
+  for (const bad of ['', 'https://script.google.com/macros/s/AKfy/dev', 'https://evil.com/https://script.google.com/macros/s/A/exec', 'http://script.google.com/macros/s/A/exec', 'https://script.google.com.evil.com/macros/s/A/exec']) assert.equal(calendarUrl(bad), false)
+  assert.equal(validBackup({ ...initial(false), calendar: { url: 'https://evil.com/', owners: {} } }), false)
+  assert.equal(validBackup({ ...initial(false), calendar: { url: '', owners: {} } }), true)
+})
+test('calendar owner: chosen, else same name, else family', () => {
+  assert.equal(calendarOwner('נועה', family, {}), 'k1'); assert.equal(calendarOwner('בית', family, {}), 'family')
+  assert.equal(calendarOwner('נועה', family, { 'נועה': 'k2' }), 'k2'); assert.equal(calendarOwner('נועה', family, { 'נועה': 'gone' }), 'k1')
+  assert.equal(calendarOwner('נועה', family, { 'נועה': 'family' }), 'family')
+})
+test('names in family events', () => {
+  assert.deepEqual(namedIn('נועה: רופא שיניים', family), { ids: ['k1'], title: 'רופא שיניים' })
+  assert.deepEqual(namedIn('נועה ודני - שחייה', family), { ids: ['k1', 'k2'], title: 'שחייה' })
+  assert.deepEqual(namedIn('דני חוג', family), { ids: ['k2'], title: 'חוג' })
+  assert.deepEqual(namedIn('נועהלה באה', family).ids, ['family'])
+  assert.deepEqual(namedIn('קניות: חלב', family), { ids: ['family'], title: 'קניות: חלב' })
+  assert.deepEqual(namedIn('נועה וסבתא: סרט', family), { ids: ['k1'], title: 'נועה וסבתא: סרט' })
+})
+test('events of a day: time, all-day, across midnight', () => {
+  const ev = (title, start, end, allDay = false) => ({ calendar: 'נועה', title, start, end, allDay })
+  const list = assignEvents([ev('ג׳ודו', at(29, 17), at(29, 18)), ev('רופא', at(29, 8, 20), at(29, 8, 40)), ev('לילה', at(28, 22), at(29, 0)), ev('טיול', at(29, 20), at(30, 9)),
+    ev('חופש', '2026-12-28', '2026-12-30', true)], family, {})
+  const d = eventsFor(list, 'k1', tue)
+  assert.deepEqual(d.timed.map(e => [e.name, e.start, e.end]), [['רופא', '08:20', '08:40'], ['ג׳ודו', '17:00', '18:00'], ['טיול', '20:00', '24:00']])
+  assert.deepEqual(d.allDay, ['חופש']); assert.deepEqual(eventsFor(list, 'k1', wed).allDay, [])
+  assert.deepEqual(eventsFor(list, 'k1', wed).timed.map(e => [e.start, e.end]), [['00:00', '09:00']])
+  assert.deepEqual(eventsFor(list, 'k2', tue), { allDay: [], timed: [] })
+  assert.deepEqual(mergeDay(lessonsFor(kid, tue).lessons, d.timed).map(x => x.name), ['א', 'רופא', 'ב', 'ג׳ודו', 'טיול'])
+  const status = (h, m) => schoolStatus(family[0], new Date(2026, 11, 29, h, m), d.timed)
+  assert.equal(status(8, 25).lesson.name, 'רופא'); assert.equal(status(10, 0).lesson.name, 'ג׳ודו')
+  assert.equal(schoolStatus(family[2], tue, []).state, 'none')
+})
+test('broken calendar answers', () => {
+  assert.throws(() => toEvents({})); assert.throws(() => toEvents(null))
+  assert.equal(toEvents({ events: [null, { title: 'a' }, { title: 'a', calendar: 'b', start: 1, end: 2 }, { title: 'a', calendar: 'b', allDay: true, start: 1, end: 2 }] }).length, 1)
+})
+test('the Google script returns what the board reads, and only from the named calendars', () => {
+  const event = (title, allDay, status) => ({ getMyStatus: () => status, isAllDayEvent: () => allDay, getTitle: () => title, getAllDayStartDate: () => tue, getAllDayEndDate: () => wed, getStartTime: () => tue, getEndTime: () => wed })
+  const asked = []
+  const CalendarApp = { GuestStatus: { NO: 'no' }, getCalendarsByName: n => { asked.push(n); return n === 'נועה' ? [{ getEvents: () => [event('a', false), event('b', true), event('c', false, 'no')] }] : [] } }
+  const ContentService = { MimeType: { JSON: 1 }, createTextOutput: text => ({ setMimeType: () => text }) }
+  const source = readFileSync(new URL('./docs/calendar-script.txt', import.meta.url), 'utf8')
+  assert.ok(source.includes('const CALENDARS = [];')) // calendar.html fills this line in
+  const run = new Function('CalendarApp', 'ContentService', 'Session', 'Utilities', source.replace('CALENDARS = []', 'CALENDARS = ["נועה","אין"]') + ';return doGet()')
+  const j = JSON.parse(run(CalendarApp, ContentService, { getScriptTimeZone: () => 'x' }, { formatDate: d => dayKey(d) }))
+  assert.deepEqual(asked, ['נועה', 'אין']); assert.deepEqual(j.missing, ['אין'])
+  assert.deepEqual(toEvents(j), [{ calendar: 'נועה', title: 'a', allDay: false, start: +tue, end: +wed }, { calendar: 'נועה', title: 'b', allDay: true, start: '2026-12-29', end: '2026-12-30' }])
 })

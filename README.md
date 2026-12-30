@@ -22,6 +22,12 @@ Buses come from Open Bus Stride (hasadna): planned timetable, not live arrivals.
 Family data stays in the browser's localStorage. Move it between devices with the backup file in Settings.
 Saved data and backups from before the city could be chosen have no `city`; they load as Petah Tikva (`migrate` in `docs/logic.js`).
 
+## Google Calendar
+Read only, optional. Each family deploys a small Google Apps Script (`docs/calendar-script.txt`) in its own account and pastes the address in Settings; `docs/calendar.html` explains the steps in Hebrew and fills in the calendar names.
+A calendar named like a person belongs to that person, any other to the whole family; Settings can change this. In a family calendar, "name: event" goes to the person named.
+Anyone who has the script address can read those events. It is kept in localStorage and in the backup file, so never commit or share either.
+Google sign-in on the page was ruled out: the target iPad (iOS 12) is too old for it, and a public calendar would expose the family's schedule.
+
 ## GitHub Pages
 Repository Settings > Pages > Deploy from a branch > `main`, folder `/docs`.
 
