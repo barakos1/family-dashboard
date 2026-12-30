@@ -25,6 +25,17 @@
   <nav id="tiles" aria-label="בני המשפחה"></nav>
 </main>
 <dialog id="dlg"></dialog>
+<script>
+// Old-style on purpose: if the app cannot start on some device, say why instead of showing an empty page.
+window.addEventListener('error', function (e) {
+  var now = document.getElementById('now')
+  if (now.innerHTML) return
+  var p = document.createElement('p')
+  p.style.cssText = 'position:fixed;top:0;left:0;right:0;margin:0;padding:20px;background:#fff;color:#a00;direction:ltr;text-align:left;font-size:18px'
+  p.textContent = 'The dashboard could not start on this device: ' + (e.message || 'file failed to load') + ' (' + (e.filename || '').split('/').pop() + ':' + (e.lineno || '') + ')'
+  document.body.appendChild(p)
+}, true)
+</script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

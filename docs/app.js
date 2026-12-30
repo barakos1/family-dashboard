@@ -1,14 +1,19 @@
 import { dayKey, hm, tasksFor, lessonsFor, lessonState, toRides, upcoming, hebrewDate, hebrewNow, weekOf, schoolStatus } from './logic.js'
 import { initial } from './sample.js'
 
+// Must run on iOS 12 Safari: see the note in logic.js. <dialog> is filled in below when missing.
 const $ = s => document.querySelector(s)
 const dlg = $('#dlg')
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
+if (!dlg.showModal) {
+  dlg.showModal = () => { dlg.open = true; dlg.setAttribute('open', ''); document.body.classList.add('modal') }
+  dlg.close = () => { dlg.open = false; dlg.removeAttribute('open'); document.body.classList.remove('modal') }
+}
+const esc = s => String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 const DAYS = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת']
 const FAMILY = { id: 'family', name: 'משימות משפחתיות', color: '#0b6e8a' }
 
-const load = (k, fallback) => { try { return JSON.parse(localStorage.getItem(k)) ?? fallback } catch { return fallback } }
-let state = load('dashboard', null) ?? initial(true)
+const load = (k, fallback) => { try { return JSON.parse(localStorage.getItem(k)) || fallback } catch { return fallback } }
+let state = load('dashboard', null) || initial(true)
 let busCache = load('buses', {})
 let wx = load('weather', null)
 let selected = null, weekOffset = 0, lastTouch = Date.now()   // overview display: whose week is open
@@ -18,9 +23,12 @@ const save = () => { store('dashboard', state); render() }
 
 // ---------- data ----------
 async function getJSON(url) {
-  const r = await fetch(url, { signal: AbortSignal.timeout(30000) })
-  if (!r.ok) throw new Error(r.status)
-  return r.json()
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 30000)
+  try {
+    const r = await fetch(url, { signal: stop.signal })
+    if (!r.ok) throw new Error(r.status)
+    return await r.json()
+  } finally { clearTimeout(timer) }
 }
 async function loadWeather() {
   try {
@@ -56,12 +64,12 @@ function wxLook(c) {
   if (c <= 86) return ['🌨️', 'שלג']
   return ['⛈️', 'סופת רעמים']
 }
-const sunsetOn = now => wx?.daily.sunset?.[wx.daily.time.indexOf(dayKey(now))]?.slice(11)
+const sunsetOn = now => ((wx && wx.daily.sunset && wx.daily.sunset[wx.daily.time.indexOf(dayKey(now))]) || '').slice(11)
 const nowView = now => `<div><div class="clock">${hm(now)}</div><div class="date">יום ${DAYS[now.getDay()]}, ${now.toLocaleDateString('he-IL', { day: 'numeric', month: 'long' })}</div><div class="hdate">${hebrewNow(now, sunsetOn(now))}</div></div>
   <div class="bar"><button class="btn" data-act="view" aria-label="החלפת תצוגה">תצוגה</button><button class="btn" data-act="settings">הגדרות</button>${state.sample ? '<button class="btn" data-act="clear">ניקוי הדוגמה</button>' : ''}</div>`
 
 function weatherView(now, big) {
-  const day = wx?.daily.time.indexOf(dayKey(now)) ?? -1
+  const day = wx ? wx.daily.time.indexOf(dayKey(now)) : -1
   if (day < 0) return `<h2>מזג אוויר</h2><p class="muted">${wxFailed ? 'אין חיבור לתחזית. ננסה שוב בקרוב.' : 'טוען תחזית…'}</p>`
   const [icon, text] = wxLook(wx.current.weather_code), d = wx.daily
   const from = wx.hourly.time.findIndex(t => t > `${dayKey(now)}T${hm(now)}`)
@@ -128,7 +136,7 @@ function put(sel, html) {            // touch the DOM only on change, so scroll 
   if (last[sel] === html) return
   const el = $(sel), tops = [...el.querySelectorAll('.body')].map(b => [b.scrollTop, b.scrollLeft])
   el.innerHTML = last[sel] = html
-  el.querySelectorAll('.body').forEach((b, i) => { [b.scrollTop, b.scrollLeft] = tops[i] ?? [0, 0] })
+  el.querySelectorAll('.body').forEach((b, i) => { [b.scrollTop, b.scrollLeft] = tops[i] || [0, 0] })
 }
 function render() {
   const now = new Date()
@@ -173,20 +181,24 @@ function taskDialog(task) {
 
 function dayDialog(kid, key = dayKey(new Date())) {
   const date = new Date(key + 'T12:00'), sp = kid.special[key]
-  const list = sp?.lessons ?? kid.week[date.getDay()] ?? []
+  const list = (sp && sp.lessons) || kid.week[date.getDay()] || []
   open(`<form><h2>${esc(kid.name)}: שינוי ליום אחד</h2>
   <label>תאריך<input type="date" name="date" required value="${key}"></label>
-  <label>הערה (מבחן, טיול, מה להביא)<input name="note" maxlength="160" value="${esc(sp?.note)}"></label>
+  <label>הערה (מבחן, טיול, מה להביא)<input name="note" maxlength="160" value="${esc(sp && sp.note)}"></label>
   <p>שיעורים ביום ${DAYS[date.getDay()]}</p>
   ${kid.bells.map((b, i) => `<div class="lrow"><span>${esc(b[0]) || i + 1}</span><input name="l" aria-label="שיעור ${i + 1}" value="${esc(list[i])}"></div>`).join('')}
   <div class="bar"><button class="btn main">שמירה</button><button type="button" class="btn" data-act="close">ביטול</button>${sp ? '<button type="button" class="btn warn" data-act="reset">חזרה למערכת הרגילה</button>' : ''}</div></form>`)
   const form = dlg.querySelector('form')
-  form.date.onchange = () => form.date.value && dayDialog(kid, form.date.value)
+  const picker = form.querySelector('[name=date]')
+  // iOS reports every turn of the date wheel, so wait until it settles before redrawing the form.
+  let settle
+  picker.onchange = () => { clearTimeout(settle); settle = setTimeout(() => { if (dlg.open && dlg.contains(picker) && picker.value) dayDialog(kid, picker.value) }, document.activeElement === picker && !window.PointerEvent ? 1500 : 0) }
   form.onsubmit = e => {
     e.preventDefault()
+    if (picker.value !== key) return dayDialog(kid, picker.value)   // date changed but not redrawn yet
     const f = new FormData(form), lessons = f.getAll('l').map(s => s.trim())
-    const regular = kid.week[date.getDay()] ?? []
-    const same = lessons.every((l, i) => l === (regular[i] ?? ''))
+    const regular = kid.week[date.getDay()] || []
+    const same = lessons.every((l, i) => l === (regular[i] || ''))
     kid.special[key] = { note: f.get('note').trim(), ...(!same && { lessons }) }
     for (const k of Object.keys(kid.special)) if (k < dayKey(weekOf(new Date())[0])) delete kid.special[k]
     dlg.close(); save()
@@ -224,31 +236,41 @@ dlg.addEventListener('change', e => {
 })
 
 function exportFile() {
+  if (!window.PointerEvent) {   // iOS 12 cannot save files from a page, and would leave the app instead
+    open(`<h2>גיבוי</h2><p>המכשיר הזה לא יכול לשמור קובץ. אפשר להעתיק את הטקסט ולשלוח אותו לעצמך.</p><textarea rows="12" readonly dir="ltr">${esc(JSON.stringify(state))}</textarea><div class="bar"><button class="btn main" data-act="close">סיום</button></div>`)
+    return dlg.querySelector('textarea').select()
+  }
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([JSON.stringify(state, null, 1)], { type: 'application/json' }))
   a.download = `family-dashboard-${dayKey(new Date())}.json`
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4)
 }
 function validBackup(s) {
-  return s?.version === 1 && Array.isArray(s.tasks) && Array.isArray(s.stops) && Array.isArray(s.people)
+  return s && s.version === 1 && Array.isArray(s.tasks) && Array.isArray(s.stops) && Array.isArray(s.people)
     && s.people.some(p => p.kid)
-    && s.people.every(p => /^\w+$/.test(p.id) && (!p.kid || (Array.isArray(p.bells) && p.week?.length === 7 && p.special)))
+    && s.people.every(p => /^\w+$/.test(p.id) && (!p.kid || (Array.isArray(p.bells) && p.week && p.week.length === 7 && p.special)))
     && s.tasks.every(t => Array.isArray(t.days)) && s.stops.every(x => typeof x.lines === 'string' && Number.isFinite(x.walk))
 }
+const readText = file => new Promise((ok, fail) => {
+  const r = new FileReader()
+  r.onload = () => ok(r.result); r.onerror = fail
+  r.readAsText(file)
+})
 function importFile() {
   const i = document.createElement('input')
-  i.type = 'file'; i.accept = '.json,application/json'
+  i.type = 'file'; i.hidden = true
+  dlg.appendChild(i)   // iOS opens the picker only for an input that is on the page
   i.onchange = async () => {
     try {
-      const s = JSON.parse(await i.files[0].text())
+      const s = JSON.parse(await readText(i.files[0]))
       if (!validBackup(s)) throw 0
-      state = { ...s, view: s.view ?? state.view }; save(); loadBuses(); settingsDialog(); $('#msg').textContent = 'הגיבוי נטען.'
+      state = { ...s, view: s.view || state.view }; save(); loadBuses(); settingsDialog(); $('#msg').textContent = 'הגיבוי נטען.'
     } catch { $('#msg').textContent = 'הקובץ אינו גיבוי של הלוח. הנתונים הקיימים לא השתנו.' }
   }
   i.click()
 }
 
-document.addEventListener('pointerdown', () => { lastTouch = Date.now() }, true)
+for (const type of ['touchstart', 'mousedown', 'keydown']) document.addEventListener(type, () => { lastTouch = Date.now() }, { capture: true, passive: true })
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]')
   if (!el) return
@@ -279,7 +301,7 @@ document.addEventListener('click', e => {
 
 // ---------- keep running all day ----------
 let lock
-async function stayAwake() { try { if (!lock || lock.released) lock = await navigator.wakeLock?.request('screen') } catch { /* unsupported, or battery saver */ } }
+async function stayAwake() { try { if (navigator.wakeLock && (!lock || lock.released)) lock = await navigator.wakeLock.request('screen') } catch { /* unsupported, or battery saver */ } }
 function refresh() { loadWeather(); loadBuses() }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { stayAwake(); refresh() } })
 window.addEventListener('online', refresh)
