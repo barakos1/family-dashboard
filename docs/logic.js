@@ -63,20 +63,20 @@ export function schoolStatus(kid, now) {
   return next ? { state: 'next', lesson: next } : { state: 'over' }
 }
 
-// "origin-city<->stop-city-2#" → stop name inside Petah Tikva, otherwise the city.
-export function destination(longName) {
+// "origin-city<->stop-city-2#" → the stop's name when the ride ends in the town it is boarded in, otherwise the town.
+export function destination(longName, boardingCity) {
   const end = (longName.split('<->')[1] || longName).replace(/-[^-]*$/, '')
   const cut = end.lastIndexOf('-')
   if (cut < 0) return end
   const city = end.slice(cut + 1)
-  return (city === 'פתח תקווה' ? end.slice(0, cut).split('/')[0] : city).replace(/''/g, '״')
+  return (city === boardingCity ? end.slice(0, cut).split('/')[0] : city).replace(/''/g, '״')
 }
 
 export function toRides(rows) {
   const seen = new Set()
   return rows
     .filter(r => !seen.has(r.gtfs_ride_id) && seen.add(r.gtfs_ride_id))
-    .map(r => ({ line: r.gtfs_route__route_short_name, to: destination(r.gtfs_route__route_long_name || ''), at: Date.parse(r.arrival_time) }))
+    .map(r => ({ line: r.gtfs_route__route_short_name, to: destination(r.gtfs_route__route_long_name || '', r.gtfs_stop__city), at: Date.parse(r.arrival_time) }))
     .sort((a, b) => a.at - b.at)
 }
 
@@ -87,4 +87,81 @@ export function upcoming(rides, stop, now, max = 4) {
     .map(r => ({ ...r, min: Math.floor((r.at - now) / 60000) }))
     .filter(r => r.at >= now && r.min >= stop.walk)
     .slice(0, max)
+}
+
+// ---------- family ----------
+const COLORS = ['#0f7a6c', '#b3480f', '#6b46b8', '#35556e', '#8c3155', '#2f6b2f', '#1f5fa8', '#7a5c00', '#a1303a', '#4b5563']
+const bells = () => [['08:00', '08:45'], ['08:50', '09:35'], ['09:55', '10:40'], ['10:45', '11:30'], ['11:45', '12:30'], ['12:35', '13:20'], ['13:30', '14:15'], ['14:20', '15:05'], ['', ''], ['', '']]
+const emptyWeek = () => [[], [], [], [], [], [], []]
+export const freeColor = people => COLORS.find(c => !people.some(p => p.color === c)) || COLORS[people.length % COLORS.length]
+// Marking a child as an adult keeps the timetable, so a mistaken tap can be undone.
+export const setKid = (p, kid) => ({ ...p, kid, ...(kid && { bells: p.bells || bells(), week: p.week || emptyWeek(), special: p.special || {} }) })
+export function newPerson(people, name, kid) {
+  let n = people.length + 1
+  while (people.some(p => p.id === 'm' + n)) n++
+  return setKid({ id: 'm' + n, name, color: freeColor(people) }, kid)
+}
+export const withoutLessons = p => (p.week ? { ...p, week: emptyWeek(), special: {} } : p)
+export function movePerson(people, id, step) {
+  const from = people.findIndex(p => p.id === id), to = from + step
+  if (from < 0 || to < 0 || to >= people.length) return people
+  const list = people.slice()
+  list.splice(to, 0, list.splice(from, 1)[0])
+  return list
+}
+// The person's tasks go to newOwner, or are deleted when there is none.
+export function removePerson(state, id, newOwner) {
+  return {
+    ...state,
+    people: state.people.filter(p => p.id !== id),
+    tasks: newOwner ? state.tasks.map(t => (t.owner === id ? { ...t, owner: newOwner } : t)) : state.tasks.filter(t => t.owner !== id),
+  }
+}
+
+// ---------- saved data ----------
+// Before the city could be chosen everyone got the weather of Petah Tikva, and nothing was saved about it.
+// So a missing city means "saved by the old version", while null means "not chosen yet".
+const OLD_CITY = { name: 'פתח תקווה', lat: 32.09, lon: 34.89, tz: 'Asia/Jerusalem' }
+export const migrate = s => (s.city === undefined ? { ...s, city: { ...OLD_CITY } } : s)
+export const placeKey = city => `${city.lat},${city.lon}`
+export const forecastIsFor = (wx, city) => !!wx && !!city && (wx.place || placeKey(OLD_CITY)) === placeKey(city)
+const validCity = c => c === undefined || c === null || (typeof c.name === 'string' && Number.isFinite(c.lat) && Number.isFinite(c.lon) && typeof c.tz === 'string')
+export function validBackup(s) {
+  return !!s && s.version === 1 && Array.isArray(s.tasks) && Array.isArray(s.stops) && Array.isArray(s.people) && validCity(s.city)
+    && s.people.every(p => /^\w+$/.test(p.id) && (!p.kid || (Array.isArray(p.bells) && Array.isArray(p.week) && p.week.length === 7 && !!p.special)))
+    && s.tasks.every(t => Array.isArray(t.days)) && s.stops.every(x => typeof x.lines === 'string' && Number.isFinite(x.walk))
+}
+
+// ---------- city search ----------
+// Both sources match the exact spelling only, and Hebrew town names are written in more than one way.
+export function spellings(name) {
+  const base = name.trim().replace(/\s+/g, ' ')
+  const swaps = [[/קריית/g, 'קרית'], [/קרית/g, 'קריית'], [/תקוה/g, 'תקווה'], [/זיכרון/g, 'זכרון'], [/יי/g, 'י'], [/וו/g, 'ו'], [/[-־]/g, ' ']]
+  return [base, ...swaps.map(([a, b]) => base.replace(a, b))].filter((x, i, all) => x && all.indexOf(x) === i)
+}
+export function toCities(results) {
+  return (results || []).map(r => ({
+    name: r.name, lat: r.latitude, lon: r.longitude, tz: r.timezone || 'Asia/Jerusalem',
+    where: [r.admin1, r.country].filter(Boolean).join(', '),
+  }))
+}
+// Fallback: a town's bus stops. The middle stop, because a few are listed far from their town.
+export function cityFromStops(stops) {
+  if (!stops.length) return []
+  const middle = k => stops.map(s => s[k]).sort((a, b) => a - b)[Math.floor(stops.length / 2)]
+  return [{ name: stops[0].city, lat: middle('lat'), lon: middle('lon'), tz: 'Asia/Jerusalem', where: 'ישראל' }]
+}
+
+// ---------- layout ----------
+const columns = n => (n <= 4 ? Math.max(n, 1) : n <= 6 ? 3 : n <= 8 ? 4 : 5)
+// Column counts for the grids in style.css. The wide board has 4 columns, shared by children and adults (with the family card).
+export function boardLayout(kids, others) {
+  const kidSpan = kids === 0 ? 0 : kids === 1 || (kids === 2 && others > 3) ? 2 : 3
+  const tiles = kids + others
+  return {
+    kidSpan: kidSpan || 4, kidCols: columns(kids),
+    adultSpan: 4 - kidSpan, adultCols: kidSpan === 0 ? columns(others) : kidSpan === 2 && others > 3 ? 2 : 1,
+    adultColsTall: columns(others),
+    tileCols: tiles <= 7 ? tiles : Math.ceil(tiles / 2), tileColsTall: columns(tiles), manyTiles: tiles > 7,
+  }
 }

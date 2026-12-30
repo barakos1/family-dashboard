@@ -10,8 +10,12 @@ h2{font-size:18px;margin:0;font-weight:700}
 #now,#weather,.card{background:var(--card);border-radius:14px}
 #now,#weather{padding:14px 16px;display:flex;flex-direction:column;justify-content:space-between}
 #buses{grid-column:span 2;display:grid;grid-template-columns:1fr 1fr;border-radius:14px;overflow:hidden;background:#14191d;color:#f4f1e8}
-#kids{grid-column:span 3;display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;min-height:0}
-#adults{display:grid;grid-template-rows:repeat(3,minmax(0,1fr));gap:14px;min-height:0}
+/* the -- numbers come from boardLayout in logic.js, by family size */
+#kids{grid-column:span var(--kidSpan);display:grid;grid-auto-rows:minmax(0,1fr);grid-template-columns:repeat(var(--kidCols),minmax(0,1fr));gap:14px;min-height:0}
+#adults{grid-column:span var(--adultSpan);display:grid;grid-auto-rows:minmax(96px,1fr);grid-template-columns:repeat(var(--adultCols),minmax(0,1fr));gap:14px;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch}
+#kids:empty{display:none}
+#adults.odd .card:first-child{grid-column:1/-1}
+#buses.one{grid-template-columns:minmax(0,1fr)}
 .clock{font-size:64px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
 .date{font-size:18px;margin-top:4px}.hdate{font-size:18px;color:var(--soft)}
 .bar{display:flex;margin:10px 0 -8px;flex-wrap:wrap}.bar>*{margin:0 0 8px 8px}
@@ -38,6 +42,7 @@ h2{font-size:18px;margin:0;font-weight:700}
 .body{overflow:auto;-webkit-overflow-scrolling:touch;padding:8px 14px 12px;flex:1}
 .agenda{display:block;width:100%;background:none;border:0;padding:0;text-align:start;cursor:pointer}
 .les{display:grid;grid-template-columns:52px 1fr;padding:4px 8px;margin:0 -8px;border-radius:8px}
+#kids.narrow .les{grid-template-columns:44px minmax(0,1fr);font-size:15px;word-wrap:break-word}
 .les time{color:var(--soft);font-variant-numeric:tabular-nums}
 .les.past{opacity:.72}
 .les.cur{background:var(--c);color:#fff;font-weight:700}.les.cur time{color:#fff}
@@ -55,7 +60,7 @@ h2{font-size:18px;margin:0;font-weight:700}
 /* overview display: large shared widgets, a strip of small person tiles, one week open at a time */
 #board.overview{grid-template:auto minmax(0,1fr) auto/repeat(2,minmax(0,1fr))}
 .overview #kids,.overview #adults{display:none}
-.overview #tiles{display:grid;grid-column:1/-1;grid-template-columns:repeat(6,minmax(0,1fr));gap:14px}
+.overview #tiles{display:grid;grid-column:1/-1;grid-template-columns:repeat(var(--tileCols),minmax(0,1fr));gap:14px}
 .tile{display:flex;flex-direction:column;min-width:0;min-height:112px;padding:0 0 10px;border:0;border-radius:14px;background:var(--card);text-align:start;cursor:pointer;overflow:hidden}
 .tile b{background:var(--c);color:#fff;font-size:18px;padding:7px 12px;margin-bottom:5px}
 .tile span{flex:none;margin-bottom:2px;padding:0 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -63,6 +68,7 @@ h2{font-size:18px;margin:0;font-weight:700}
 .tile .count{color:var(--soft);font-size:15px}
 .tile[aria-expanded=true]{box-shadow:0 0 0 3px var(--c)}
 .overview:not(.open) #buses{grid-column:2;grid-row:1/3;grid-template:1fr 1fr/minmax(0,1fr)}
+.overview:not(.open) #buses.one{grid-template:minmax(0,1fr)/minmax(0,1fr)}
 .overview:not(.open) .stop{display:flex;flex-direction:column;padding:14px 18px;min-height:0}
 .overview:not(.open) .stop+.stop{border-inline-start:0;border-top:1px solid #333b42}
 .overview:not(.open) .stop h2{font-size:21px}
@@ -100,7 +106,12 @@ dialog label{display:block;margin:10px 0}
 dialog input:not([type=checkbox],[type=color]),dialog select,dialog textarea{width:100%;min-height:44px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
 .days{display:flex;flex-wrap:wrap}.days>*{margin:0 0 6px 6px}.days label input{margin:0 0 0 6px}.days label{display:flex;align-items:center;border:1px solid var(--line);border-radius:8px;padding:0 10px;min-height:44px;margin:0 0 6px 6px}
 .row{display:grid;gap:8px;align-items:end;margin-bottom:8px}.row label{margin:0}
-.people{grid-template-columns:repeat(5,1fr)}.people label{display:flex;align-items:center}.people input[type=color]{margin-left:6px;width:44px;height:44px;flex:none;border:0;background:none;padding:0}
+.person{display:flex;flex-wrap:wrap;align-items:center;margin-bottom:8px}.person>*{margin:0 0 0 8px}
+dialog .person .name{flex:1 1 130px;width:auto;min-width:0}
+.person input[type=color]{width:44px;height:44px;flex:none;border:0;background:none;padding:0}
+dialog .chip{display:flex;align-items:center;flex:none;min-height:44px;margin:0 0 0 8px;padding:0 10px;border:1px solid var(--line);border-radius:8px}.chip input{margin:0 0 0 6px;width:20px;height:20px}
+.moves{display:flex;flex:none}.moves .btn{min-width:44px;margin-left:6px}.btn:disabled{opacity:.35;cursor:default}
+.find{grid-template-columns:minmax(0,1fr) auto;max-width:480px}.stop2{grid-template-columns:1fr 2fr}
 .stops{grid-template-columns:2fr 1fr 2fr 1fr}
 .scroll{overflow:auto}table{border-collapse:collapse;width:100%;min-width:900px}td{padding:2px}th{font-weight:600;text-align:start;padding:4px}
 dialog td input[type=time]{width:112px}
@@ -108,7 +119,8 @@ dialog td input[type=time]{width:112px}
 @media (orientation:portrait),(max-width:900px){
  #board{height:auto;min-height:100vh;min-height:100dvh;grid-template:auto auto 1fr auto/1fr 1fr}
  #buses,#kids,#adults{grid-column:1/-1}
- #adults{grid-template:none/repeat(3,minmax(0,1fr))}
+ #adults{grid-template-columns:repeat(var(--adultColsTall),minmax(0,1fr));overflow:visible}
+ #adults.odd .card:first-child{grid-column:auto}
 }
 @media (orientation:portrait),(max-width:900px){
  #board.overview{grid-template:auto auto 1fr/1fr 1fr}
@@ -121,14 +133,18 @@ dialog td input[type=time]{width:112px}
  .day .body{padding:6px;overflow-x:hidden}
  .day .les{grid-template-columns:minmax(0,1fr);margin:0;padding:2px 4px;line-height:1.2;overflow-wrap:anywhere}.day .les time{font-size:12px}
  .day .tasks{font-size:15px}.day .tasks input{width:24px;height:24px;margin-left:6px}
- .overview #tiles{grid-template-columns:repeat(3,minmax(0,1fr));align-content:start}
+ .overview #tiles{grid-template-columns:repeat(var(--tileColsTall),minmax(0,1fr));align-content:start}
+ .overview:not(.open) .one .ride:nth-of-type(n+7){display:none}
 }
 @media (max-width:640px){#board.overview,#board.overview.open{grid-template:none/minmax(0,1fr)}.overview #tiles{grid-template-columns:1fr 1fr}
-#board{grid-template:none/minmax(0,1fr)}#kids,#adults,#buses,.people,.stops{grid-template-columns:minmax(0,1fr)}.stop+.stop{border-inline-start:0;border-top:1px solid #333b42}}
+#board{grid-template:none/minmax(0,1fr)}#kids,#adults,#buses,.stops{grid-template-columns:minmax(0,1fr)}.stop+.stop{border-inline-start:0;border-top:1px solid #333b42}}
 /* landscape on a small iPad, where Safari's toolbar takes some of the height */
 @media (orientation:landscape) and (min-width:901px) and (max-height:760px){
  .overview:not(.open) .forecast div:nth-child(n+5){display:none}
  .overview .tile{min-height:92px}
+ .many .note+.count{display:none}.many .tile .note{margin:0 8px;padding:0 8px}.overview.many #tiles{gap:8px}
+ .many:not(.open) .forecast div:nth-child(n+3),.many:not(.open) #buses:not(.one) .ride:nth-of-type(n+5){display:none}
+ .many:not(.open) .one .ride:nth-of-type(n+9){display:none}
  .open .bar,.open .hours{display:none}
  .open .ride:nth-of-type(n+5){display:none}
 }
