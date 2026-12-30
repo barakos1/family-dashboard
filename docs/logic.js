@@ -1,4 +1,5 @@
 // Pure functions: no DOM, no storage. Tested by test.mjs.
+// Must run on iOS 12 Safari: no ?. or ??, no .at(), replaceAll() or Object.fromEntries().
 const p2 = n => String(n).padStart(2, '0')
 export const dayKey = d => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`
 export const hm = d => `${p2(d.getHours())}:${p2(d.getMinutes())}`
@@ -13,11 +14,11 @@ export function tasksFor(tasks, owner, now) {
 
 export function lessonsFor(kid, date) {
   const special = kid.special[dayKey(date)]
-  const list = special?.lessons ?? kid.week[date.getDay()] ?? []
+  const list = (special && special.lessons) || kid.week[date.getDay()] || []
   return {
-    note: special?.note ?? '',
+    note: (special && special.note) || '',
     lessons: list
-      .map((name, i) => ({ name: (name ?? '').trim(), start: kid.bells[i]?.[0] ?? '', end: kid.bells[i]?.[1] ?? '' }))
+      .map((name, i) => { const [start = '', end = ''] = kid.bells[i] || []; return { name: (name || '').trim(), start, end } })
       .filter(l => l.name),
   }
 }
@@ -34,11 +35,12 @@ export function gematria(n) {
   if (n === 15 || n === 16) { s += n === 15 ? 'טו' : 'טז'; n = 0 }
   if (n >= 10) { s += 'יכלמנסעפצ'[Math.floor(n / 10) - 1]; n %= 10 }
   if (n) s += 'אבגדהוזחט'[n - 1]
-  return s.length > 1 ? `${s.slice(0, -1)}״${s.at(-1)}` : s + '׳'
+  return s.length > 1 ? `${s.slice(0, -1)}״${s.slice(-1)}` : s + '׳'
 }
 const hebrewFormat = new Intl.DateTimeFormat('he-u-ca-hebrew-nu-latn', { day: 'numeric', month: 'long', year: 'numeric' })
 export function hebrewDate(date) {
-  const part = Object.fromEntries(hebrewFormat.formatToParts(date).map(p => [p.type, p.value]))
+  const part = {}
+  for (const p of hebrewFormat.formatToParts(date)) part[p.type] = p.value
   const day = gematria(parseInt(part.day)), month = part.month.trim()
   return { short: `${day} ${month}`, full: `${day} ב${month} ${gematria(parseInt(part.year) % 1000)}` }
 }
@@ -63,18 +65,18 @@ export function schoolStatus(kid, now) {
 
 // "origin-city<->stop-city-2#" → stop name inside Petah Tikva, otherwise the city.
 export function destination(longName) {
-  const end = (longName.split('<->')[1] ?? longName).replace(/-[^-]*$/, '')
+  const end = (longName.split('<->')[1] || longName).replace(/-[^-]*$/, '')
   const cut = end.lastIndexOf('-')
   if (cut < 0) return end
   const city = end.slice(cut + 1)
-  return (city === 'פתח תקווה' ? end.slice(0, cut).split('/')[0] : city).replaceAll("''", '״')
+  return (city === 'פתח תקווה' ? end.slice(0, cut).split('/')[0] : city).replace(/''/g, '״')
 }
 
 export function toRides(rows) {
   const seen = new Set()
   return rows
     .filter(r => !seen.has(r.gtfs_ride_id) && seen.add(r.gtfs_ride_id))
-    .map(r => ({ line: r.gtfs_route__route_short_name, to: destination(r.gtfs_route__route_long_name ?? ''), at: Date.parse(r.arrival_time) }))
+    .map(r => ({ line: r.gtfs_route__route_short_name, to: destination(r.gtfs_route__route_long_name || ''), at: Date.parse(r.arrival_time) }))
     .sort((a, b) => a.at - b.at)
 }
 

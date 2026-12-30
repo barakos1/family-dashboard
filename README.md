@@ -9,6 +9,8 @@ Hebrew (RTL) home-screen web app for a family tablet. No build step, no dependen
 Run locally: `python -m http.server 8123 --directory docs`, then open http://localhost:8123
 Test: `node --test`
 
+Oldest supported browser: Safari on iOS 12. Avoid newer syntax and CSS (`?.`, `??`, flex `gap`, `:is()`).
+
 Weather comes from Open-Meteo. Buses come from Open Bus Stride (hasadna): planned timetable, not live arrivals.
 Family data stays in the browser's localStorage. Move it between devices with the backup file in Settings.
 
