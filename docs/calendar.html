@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>חיבור יומן Google ללוח המשפחתי</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<style>
+html,body{height:auto}
+main{max-width:720px;margin:0 auto;padding:24px 18px 60px}
+h1{font-size:28px;margin:0 0 8px}main h2{margin:28px 0 8px;font-size:20px}
+li{margin:8px 0}bdi{font-weight:700}
+textarea{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+#code{font:13px/1.45 Consolas,Menlo,monospace}
+.box{background:var(--card);border-radius:14px;padding:12px 16px}
+a{color:var(--accent)}
+</style>
+</head>
+<body>
+<main>
+<h1>חיבור יומן Google ללוח המשפחתי</h1>
+<p>עושים את זה פעם אחת, במחשב. בסוף מקבלים קישור שמדביקים בהגדרות הלוח.</p>
+<p class="box"><b>פרטיות:</b> היומנים נשארים פרטיים, והלוח רק קורא מהם. אבל מי שהקישור בידיו יכול לראות את האירועים ביומנים שתרשמו כאן, לכן לא שולחים אותו לאחרים. הוא נשמר גם בקובץ הגיבוי של הלוח.</p>
+
+<h2>1. היומנים</h2>
+<p>ביומן Google כדאי שיהיה יומן לכל ילד/ה, בשם שמופיע בלוח, ויומן אחד לכל המשפחה. ביומן המשפחתי אפשר לכתוב ״נועה: רופא שיניים״, והאירוע יופיע אצל נועה.</p>
+<label for="names">שמות היומנים, בדיוק כמו ב־Google, כל שם בשורה:</label>
+<textarea id="names" rows="4" placeholder="נועה&#10;משפחה"></textarea>
+
+<h2>2. הסקריפט</h2>
+<textarea id="code" rows="12" readonly dir="ltr" aria-label="קוד הסקריפט"></textarea>
+<div class="bar"><button class="btn main" id="copy">העתקת הקוד</button><span id="msg" role="status"></span></div>
+
+<h2>3. התקנה בחשבון שלך</h2>
+<ol>
+<li>פותחים <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">פרויקט חדש ב־Google Apps Script</a>, בחשבון שרואה את היומנים.</li>
+<li>מוחקים את מה שכתוב שם, מדביקים את הקוד ושומרים.</li>
+<li>לוחצים <bdi>Deploy</bdi> ואז <bdi>New deployment</bdi>, ובוחרים בסוג <bdi>Web app</bdi>.</li>
+<li>בשדה <bdi>Execute as</bdi> בוחרים <bdi>Me</bdi>, ובשדה <bdi>Who has access</bdi> בוחרים <bdi>Anyone</bdi>. לוחצים <bdi>Deploy</bdi>.</li>
+<li>Google מבקש הרשאה ליומן, ועשוי להזהיר שהאפליקציה לא אומתה, כי זה סקריפט פרטי שלך. ממשיכים דרך <bdi>Advanced</bdi>. ההרשאה ש־Google מציג רחבה יותר, אבל הקוד שלמעלה רק קורא.</li>
+<li>מעתיקים את הכתובת שמתחת ל־<bdi>Web app</bdi>. היא מסתיימת ב־<bdi dir="ltr">/exec</bdi>.</li>
+</ol>
+
+<h2>4. בלוח</h2>
+<p>בהגדרות הלוח, תחת ״יומן Google״, מדביקים את הכתובת. אם קשה להדביק בטאבלט, מגדירים בלוח שבמחשב ומעבירים בקובץ גיבוי.</p>
+
+<h2>שינויים בהמשך</h2>
+<p>להוספת יומן: מעדכנים את הקוד, ואז <bdi>Deploy</bdi>, <bdi>Manage deployments</bdi>, עריכה, <bdi>New version</bdi>. הכתובת לא משתנה. לביטול הגישה בוחרים שם <bdi>Archive</bdi>.</p>
+</main>
+<script>
+var names = document.getElementById('names'), code = document.getElementById('code'), msg = document.getElementById('msg'), source = ''
+function show() {
+  var list = names.value.split('\n').map(function (s) { return s.trim() }).filter(Boolean)
+  code.value = source.replace('const CALENDARS = [];', function () { return 'const CALENDARS = ' + JSON.stringify(list) + ';' })
+  msg.textContent = ''
+}
+names.oninput = show
+document.getElementById('copy').onclick = function () {
+  if (!names.value.trim()) { msg.textContent = 'קודם רושמים את שמות היומנים.'; names.focus(); return }
+  code.focus(); code.select()
+  msg.textContent = document.execCommand('copy') ? 'הקוד הועתק.' : 'הקוד מסומן, אפשר להעתיק אותו.'
+}
+fetch('calendar-script.txt').then(function (r) { if (!r.ok) throw 0; return r.text() }).then(function (t) { source = t; show() }, function () { msg.textContent = 'הקוד לא נטען. כדאי לרענן את הדף.' })
+</script>
+</body>
+</html>

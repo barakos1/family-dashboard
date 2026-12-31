@@ -43,6 +43,9 @@ h2{font-size:18px;margin:0;font-weight:700}
 .agenda{display:block;width:100%;background:none;border:0;padding:0;text-align:start;cursor:pointer}
 .les{display:grid;grid-template-columns:52px 1fr;padding:4px 8px;margin:0 -8px;border-radius:8px}
 #kids.narrow .les{grid-template-columns:44px minmax(0,1fr);font-size:15px;word-wrap:break-word}
+/* calendar events, among the lessons */
+.les.ev{box-shadow:inset -4px 0 var(--c);background:var(--bg)}.les.ev.cur{background:var(--c)}.les small{color:var(--soft);font-size:13px;white-space:nowrap}.les.cur small{color:#fff}
+div.agenda{cursor:auto}.allday{display:block;margin:0 0 4px;padding:4px 10px;border:1px solid var(--c);border-radius:8px}
 .les time{color:var(--soft);font-variant-numeric:tabular-nums}
 .les.past{opacity:.72}
 .les.cur{background:var(--c);color:#fff;font-weight:700}.les.cur time{color:#fff}
@@ -93,6 +96,7 @@ h2{font-size:18px;margin:0;font-weight:700}
 .day{display:flex;flex-direction:column;min-height:0;min-width:0}.day+.day{border-inline-start:1px solid var(--line)}
 .day h3{margin:0;padding:6px 10px;font-size:16px;border-bottom:1px solid var(--line);flex:none}.day h3 small{display:block;font-weight:400;color:var(--soft);font-size:14px}
 .day.today{background:var(--bg);box-shadow:inset 0 4px var(--c)}
+.day.today .les.ev:not(.cur){background:var(--card)}.day .les small{display:none}
 .day .body{padding:6px 10px}.day .les{grid-template-columns:46px minmax(0,1fr);padding:3px 6px;margin:0 -6px;font-size:15px}.day .note{margin:0 0 6px;font-size:14px}
 dialog{border:0;border-radius:16px;background:var(--card);color:var(--ink);padding:20px;width:min(480px,94vw);max-height:92vh;overflow:auto;-webkit-overflow-scrolling:touch}
 /* only where <dialog> is missing (iOS 12): app.js opens it by hand */
@@ -111,7 +115,7 @@ dialog .person .name{flex:1 1 130px;width:auto;min-width:0}
 .person input[type=color]{width:44px;height:44px;flex:none;border:0;background:none;padding:0}
 dialog .chip{display:flex;align-items:center;flex:none;min-height:44px;margin:0 0 0 8px;padding:0 10px;border:1px solid var(--line);border-radius:8px}.chip input{margin:0 0 0 6px;width:20px;height:20px}
 .moves{display:flex;flex:none}.moves .btn{min-width:44px;margin-left:6px}.btn:disabled{opacity:.35;cursor:default}
-.find{grid-template-columns:minmax(0,1fr) auto;max-width:480px}.stop2{grid-template-columns:1fr 2fr}
+.cal{max-width:480px}.find{grid-template-columns:minmax(0,1fr) auto;max-width:480px}.stop2{grid-template-columns:1fr 2fr}
 .stops{grid-template-columns:2fr 1fr 2fr 1fr}
 .scroll{overflow:auto}table{border-collapse:collapse;width:100%;min-width:900px}td{padding:2px}th{font-weight:600;text-align:start;padding:4px}
 dialog td input[type=time]{width:112px}
